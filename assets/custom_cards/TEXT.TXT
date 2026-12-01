@@ -1,0 +1,166 @@
+extends RefCounted
+
+const CARD_INDEX := 1108
+const CARD_CATEGORY := "monster"
+const LEVEL := 10
+const ATTRIBUTE := 7
+const TRIBUTES := 0
+const CARD_IMAGE := "D:/yu-gi-oh/my_cards_art/ra.jpg"
+const BASE_ATK := 0
+const BASE_DEF := 0
+const SEND_ALLIES_TO_GRAVE := true
+
+static func _turn_id(eng: Object) -> int:
+    return (eng.m.u16(JoeyMem.TURN) >> 8) + 1
+
+static func _ra_mem(p: int) -> int:
+    return JoeyMem.zone(p, 11) + 0x20
+
+static func _calc_tributed_stats_from_grave(eng: Object, p: int) -> Array:
+    var pl_addr: int = JoeyMem.pl(p)
+    var g_n: int = eng.m.u8(pl_addr + JoeyMem.P_GRAVE_N)
+    var sum_atk: int = 0
+    var sum_def: int = 0
+    var count: int = 0
+    var idx: int = g_n - 1
+    while idx >= 0 and count < TRIBUTES:
+        var entry: int = eng.m.u32(pl_addr + JoeyMem.P_GRAVE + idx * 4)
+        var cid: int = entry & 0xfff
+        if cid != 0 and (eng.f4025d0(cid) & 0xffff) < 21:
+            sum_atk += eng.f4027b0(cid) & 0xffff
+            sum_def += eng.f402800(cid) & 0xffff
+            count += 1
+        idx -= 1
+    return [sum_atk, sum_def]
+
+static func _sync_tribute_base(eng: Object, p: int, z: int) -> void:
+    var zo: int = JoeyMem.zone(p, z)
+    var cur_place: int = eng.m.u16(zo + 4)
+    var mem_addr: int = _ra_mem(p)
+    var saved_place: int = eng.m.u16(mem_addr + 12)
+    if cur_place != saved_place:
+        var t_stats: Array = _calc_tributed_stats_from_grave(eng, p)
+        var t_atk: int = int(t_stats[0])
+        var t_def: int = int(t_stats[1])
+        eng.m.set_u16(mem_addr, 0)
+        eng.m.set_u32(mem_addr + 4, 0)
+        eng.m.set_u32(mem_addr + 8, 0)
+        eng.m.set_u16(mem_addr + 12, cur_place)
+        eng.m.set_u32(mem_addr + 16, t_atk)
+        eng.m.set_u32(mem_addr + 20, t_def)
+        _set_ra_link(eng, p, z, t_atk)
+
+static func _set_ra_link(eng: Object, p: int, z: int, atk_val: int) -> void:
+    var zo: int = JoeyMem.zone(p, z)
+    var links_n: int = eng.m.u16(zo + JoeyMem.Z_LINKS_N)
+    for i in range(links_n):
+        var kind: int = eng.m.u16(zo + JoeyMem.Z_LINK_KIND + i * 2)
+        var ref: int = eng.m.u16(zo + JoeyMem.Z_LINK_REF + i * 2)
+        if kind == 3 and (ref & 0x8000) != 0:
+            eng.m.set_u16(zo + JoeyMem.Z_LINK_REF + i * 2, (int(atk_val / 10) & 0x1fff) | 0x8000)
+            return
+    if links_n < 32:
+        eng.m.set_u16(zo + JoeyMem.Z_LINK_KIND + links_n * 2, 3)
+        eng.m.set_u16(zo + JoeyMem.Z_LINK_REF + links_n * 2, (int(atk_val / 10) & 0x1fff) | 0x8000)
+        eng.m.set_u16(zo + JoeyMem.Z_LINKS_N, links_n + 1)
+
+static func can_activate(eng: Object, p: int, z: int, is_hand: bool) -> bool:
+    if is_hand or z < 0 or z >= 5:
+        return false
+    var zo: int = JoeyMem.zone(p, z)
+    var flags: int = eng.m.u16(zo + 6)
+    if (flags & 2) == 0:
+        return false
+    _sync_tribute_base(eng, p, z)
+    var mem_addr: int = _ra_mem(p)
+    var act_turn: int = eng.m.u16(mem_addr)
+    if act_turn != 0:
+        return false
+    if eng.m.u16(JoeyMem.pl(p) + JoeyMem.P_LP) > 100:
+        return true
+    for i in range(5):
+        if i != z and (eng.m.u32(JoeyMem.zone(p, i)) & 0xfff) != 0:
+            return true
+    return false
+
+static func pay_cost(eng: Object, ctx: Dictionary) -> bool:
+    var p: int = int(ctx.get("p", 0))
+    var z: int = int(ctx.get("z", 0))
+    _sync_tribute_base(eng, p, z)
+    var cur_lp: int = eng.m.u16(JoeyMem.pl(p) + JoeyMem.P_LP)
+    var lp_paid: int = 0
+    if cur_lp > 100:
+        lp_paid = cur_lp - 100
+        eng.m.set_u16(JoeyMem.pl(p) + JoeyMem.P_LP, 100)
+    var absorbed_atk: int = 0
+    var absorbed_def: int = 0
+    for i in range(5):
+        if i == z:
+            continue
+        var ally_zo: int = JoeyMem.zone(p, i)
+        var ally_cid: int = eng.m.u32(ally_zo) & 0xfff
+        if ally_cid != 0:
+            var a_atk: int = eng.f56f690(p, i) if eng.has_method("f56f690") else 0
+            var a_def: int = eng.f56f6b0(p, i) if eng.has_method("f56f6b0") else 0
+            absorbed_atk += a_atk
+            absorbed_def += a_def
+            if SEND_ALLIES_TO_GRAVE: JoeyCustomCards.send_zone_to_grave(eng, p, i)
+    if lp_paid == 0 and absorbed_atk == 0 and absorbed_def == 0:
+        return false
+    ctx["cost_paid_atk"] = lp_paid + absorbed_atk
+    ctx["cost_paid_def"] = lp_paid + absorbed_def
+    return true
+
+static func select_targets(_eng: Object, ctx: Dictionary) -> bool:
+    ctx["targets"] = Array()
+    return true
+
+static func activate(_eng: Object, _ctx: Dictionary) -> bool:
+    return true
+
+static func resolve(_eng: Object, ctx: Dictionary) -> bool:
+    ctx["resolved"] = true
+    return true
+
+static func apply_changes(eng: Object, ctx: Dictionary) -> void:
+    var p: int = int(ctx.get("p", 0))
+    var z: int = int(ctx.get("z", 0))
+    var paid_atk: int = int(ctx.get("cost_paid_atk", 0))
+    var paid_def: int = int(ctx.get("cost_paid_def", 0))
+    var t_id: int = _turn_id(eng)
+    var mem_addr: int = _ra_mem(p)
+    var base_t_atk: int = eng.m.u32(mem_addr + 16)
+    var total_atk: int = base_t_atk + paid_atk
+    eng.m.set_u16(mem_addr, t_id)
+    eng.m.set_u32(mem_addr + 4, paid_atk)
+    eng.m.set_u32(mem_addr + 8, paid_def)
+    eng._j_ra_turn[p] = t_id
+    eng._j_ra_val[p] = total_atk
+    _set_ra_link(eng, p, z, total_atk)
+
+static func finish_activation(eng: Object, ctx: Dictionary) -> void:
+    var p: int = int(ctx.get("p", 0))
+    eng.m.set_u16(_ra_mem(p), _turn_id(eng))
+
+static func calc_stats(eng: Object, q: int, z: int, out: int, ori_bonus: int) -> void:
+    _sync_tribute_base(eng, q, z)
+    var mem_addr: int = _ra_mem(q)
+    var act_turn: int = eng.m.u16(mem_addr)
+    var base_t_atk: int = eng.m.u32(mem_addr + 16)
+    var base_t_def: int = eng.m.u32(mem_addr + 20)
+    var paid_atk: int = eng.m.u32(mem_addr + 4)
+    var paid_def: int = eng.m.u32(mem_addr + 8)
+    var ra_atk: int = BASE_ATK + base_t_atk + ori_bonus
+    var ra_def: int = BASE_DEF + base_t_def
+    if act_turn > 0:
+        ra_atk += paid_atk
+        ra_def += paid_def
+    eng.m.set_u32(out + 4, ra_atk)
+    eng.m.set_u32(out + 8, ra_def)
+static func on_sent_to_grave(eng: Object, p: int) -> void:
+    var mem_addr: int = _ra_mem(p)
+    eng.m.set_u16(mem_addr, 0)
+    eng.m.set_u32(mem_addr + 4, 0)
+    eng.m.set_u32(mem_addr + 8, 0)
+    eng.m.set_u32(mem_addr + 16, 0)
+    eng.m.set_u32(mem_addr + 20, 0)
