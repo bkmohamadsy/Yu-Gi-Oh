@@ -1,4 +1,4 @@
-﻿name: Build Mobile Apps (iOS & Android)
+name: Build Mobile Apps
 
 on:
   push:
