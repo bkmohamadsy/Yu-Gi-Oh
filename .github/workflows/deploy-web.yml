@@ -9,7 +9,9 @@ jobs:
   deploy-web:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+      pages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: chickensoft-games/setup-godot@v2
@@ -18,17 +20,16 @@ jobs:
           use-dotnet: false
           include-templates: true
 
-      - name: Export Split Web Build
+      - name: Export Full Web Build
         run: |
           mkdir -p web_build
           godot --headless --import || true
           godot --headless --export-release "Web" web_build/index.html
-          cp -r embedded_pack web_build/
           touch web_build/.nojekyll
-          ls -lh web_build/
 
-      - name: Publish to gh-pages branch
-        uses: peaceiris/actions-gh-pages@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./web_build
+          path: web_build
+
+      - uses: actions/deploy-pages@v4
