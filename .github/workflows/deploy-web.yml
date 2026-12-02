@@ -1,0 +1,35 @@
+name: Deploy Web Game
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy-web:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.4.1
+          use-dotnet: false
+          include-templates: true
+
+      - name: Export Web Build
+        run: |
+          mkdir -p web_build
+          godot --headless --import || true
+          godot --headless --export-release "Web" web_build/index.html
+          touch web_build/.nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web_build
+
+      - uses: actions/deploy-pages@v4
