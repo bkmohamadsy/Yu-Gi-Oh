@@ -20,12 +20,13 @@ jobs:
           use-dotnet: false
           include-templates: true
 
-      - name: Export Web Build
+      - name: Export Full Web Build
         run: |
           mkdir -p web_build
           godot --headless --import || true
           godot --headless --export-release "Web" web_build/index.html
           touch web_build/.nojekyll
+          ls -lh web_build/
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
