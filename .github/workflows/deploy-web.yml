@@ -26,9 +26,10 @@ jobs:
           godot --headless --import || true
           godot --headless --export-release "Web" web_build/index.html
           touch web_build/.nojekyll
-          ls -lh web_build/
 
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web_build
