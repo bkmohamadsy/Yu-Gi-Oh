@@ -4,7 +4,7 @@
 // Incrementing CACHE_VERSION will kick off the install event and force
 // previously cached resources to be updated from the network.
 /** @type {string} */
-const CACHE_VERSION = '1796218218|6593849';
+const CACHE_VERSION = '1796219071|8247013';
 /** @type {string} */
 const CACHE_PREFIX = 'Power of Chaos R-sw-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
